@@ -685,6 +685,12 @@ export async function suiteR(): Promise<SuiteResult> {
       assert(line.includes('bfs verify --deep'), `the line must carry the check in runnable form: ${line}`);
       assert(!line.includes('bfs repair'), `the line reports the state and the check, not a repair: ${line}`);
       assert(!line.includes('bootstrap-local'), `the line must not name the bootstrap id, which no command accepts: ${line}`);
+      // The map came from a sibling past the damaged part, which sits on the
+      // bootstrap medium: that line names the storage the same way.
+      const mapLine = out.split('\n').find((l) => l.includes('location map recovered from a sibling'));
+      if (mapLine === undefined) throw new Error(`recovery must say the map came from a sibling: ${out.slice(0, 600)}`);
+      assert(mapLine.includes('medium(s) g1 could not supply it'), `the map line must name the configured storage: ${mapLine}`);
+      assert(!mapLine.includes('bootstrap-local'), `the map line must not name the bootstrap id, which no command accepts: ${mapLine}`);
     }),
   );
 
@@ -700,6 +706,10 @@ export async function suiteR(): Promise<SuiteResult> {
       assert(line.includes('bfs verify --deep'), `the line must carry the check in runnable form: ${line}`);
       assert(!line.includes('bfs repair'), `the line reports the state and the check, not a repair: ${line}`);
       assert(!line.includes('bootstrap-local'), `the line must not name the bootstrap id, which no command accepts: ${line}`);
+      const mapLine = out.split('\n').find((l) => l.includes('mapa lokalizacji odzyskana z rodzeństwa'));
+      if (mapLine === undefined) throw new Error(`the Polish report must say the map came from a sibling: ${out.slice(0, 600)}`);
+      assert(mapLine.includes('nośnik(i) g1 nie mógł jej dostarczyć'), `the map line must name the configured storage: ${mapLine}`);
+      assert(!mapLine.includes('bootstrap-local'), `the map line must not name the bootstrap id, which no command accepts: ${mapLine}`);
     }),
   );
 

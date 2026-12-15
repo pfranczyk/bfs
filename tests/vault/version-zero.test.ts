@@ -9,7 +9,7 @@ import { createMockProviderIO } from '../../src/providers/provider.js';
 import type { ProviderConfig, ProviderIO, VaultConfig } from '../../src/types/index.js';
 import { PushMode } from '../../src/types/index.js';
 import { listUnrecoveredVersions, readManifest, writeUnrecoveredMarker } from '../../src/vault/manifest.js';
-import { readState } from '../../src/vault/state.js';
+import { readState, writeState } from '../../src/vault/state.js';
 import { init, prune, pull, push } from '../../src/vault/vault-manager.js';
 
 // Version 0 means "no backup yet": it is what state.json holds after init, and a
@@ -199,5 +199,61 @@ describe('pull with nothing pushed yet', () => {
 
     await expect(attempt).rejects.toThrow(BfsError);
     await expect(attempt).rejects.toThrow(/No versions available/);
+  });
+});
+
+describe('pull --version 0 when only later versions exist', () => {
+  let root: string;
+  let pdirs: string[];
+
+  beforeEach(async () => {
+    root = await mkTmp('bfs-v0-later-root-');
+    pdirs = [await mkTmp('bfs-v0-later-p0-'), await mkTmp('bfs-v0-later-p1-'), await mkTmp('bfs-v0-later-p2-')];
+    await init(root, {
+      vault_name: VAULT_NAME,
+      scheme: { data_shards: 2, parity_shards: 1 },
+      encryption: { enabled: false, algorithm: 'aes-256-gcm', kdf: 'argon2id' },
+      providers: pdirs.map((d, i) => localProvider(`p${i}`, d)),
+      push_mode: PushMode.NewVersion,
+      io: createMockProviderIO({}, root, false).io,
+    });
+  });
+
+  afterEach(async () => {
+    for (const d of [root, ...pdirs]) await fs.rm(d, { recursive: true, force: true });
+  });
+
+  // Asking for version 0 by number while later versions exist must state what was
+  // checked - version 0 is not there - and nothing beyond it: not a claim that the
+  // backup holds no versions, and no pointer at a version nobody checked.
+  it('should report only that version 0 was not found when later versions exist', async () => {
+    const io = createMockProviderIO({}, root, false).io;
+    await fs.writeFile(path.join(root, 'a.txt'), 'aaa', 'utf-8');
+    await push(root, { io });
+    await fs.writeFile(path.join(root, 'a.txt'), 'aaa-v2', 'utf-8');
+    await push(root, { io });
+
+    const attempt = pull(root, { version: 0, io, force: true, yes: true });
+
+    await expect(attempt).rejects.toThrow(BfsError);
+    await expect(attempt).rejects.toThrow(/^Version 0 was not found\.$/);
+    await expect(attempt).rejects.not.toThrow(/No versions available/);
+    await expect(attempt).rejects.not.toThrow(/bfs pull --version/);
+  });
+
+  // A first push whose every upload failed leaves a manifest for version 1 while
+  // state.json stays at 0/0. A plain pull there did not ask for version 0, so its
+  // refusal must not name that number.
+  it('should not name version 0 to a plain pull while state.json still reads 0/0', async () => {
+    const io = createMockProviderIO({}, root, false).io;
+    await fs.writeFile(path.join(root, 'a.txt'), 'aaa', 'utf-8');
+    await push(root, { io });
+    await writeState(root, { ...(await readState(root)), latest_version: 0, working_version: 0 });
+
+    const attempt = pull(root, { io, force: true, yes: true });
+
+    await expect(attempt).rejects.toThrow(BfsError);
+    await expect(attempt).rejects.toThrow(/No versions available/);
+    await expect(attempt).rejects.not.toThrow(/Version 0 was not found/);
   });
 });

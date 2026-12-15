@@ -13,6 +13,26 @@ import { fmt, t } from '../i18n/index.js';
 const SCRATCH_RM_RETRIES = 3;
 
 /**
+ * Resolves a cache or temp directory setting against the backup directory. A
+ * relative path names the directory beside the backup it belongs to, whatever
+ * directory the process starts in - otherwise one setting would name a
+ * different directory for every command run through `bfs --cwd` from elsewhere,
+ * and a push would keep its data where the resume never looks. An absolute
+ * path already names one directory and is returned as given. An empty value
+ * names no directory and is returned as given too: resolved, it would become
+ * the backup directory itself, and a healthy pull clears what it finds in the
+ * cache directory.
+ *
+ * @param rootDir - The backup directory (`--cwd`, else the process directory)
+ * @param dir - Directory from a flag or from config.json
+ * @returns The path the setting names
+ */
+export function resolveVaultDir(rootDir: string, dir: string): string {
+  if (dir === '' || path.isAbsolute(dir)) return dir;
+  return path.resolve(rootDir, dir);
+}
+
+/**
  * Validates a configured directory (`--cache-dir` / `--temp-dir`) before use:
  * its parent must exist and be a directory, and the leaf, when it already
  * exists, must be a directory too. A not-yet-existing leaf is accepted - the

@@ -52,6 +52,32 @@ export async function suiteE(ctx: SmokeContext): Promise<SuiteResult> {
     }),
   );
 
+  // Versions 1 and 2 exist, version 0 does not: the refusal states only what was
+  // checked - version 0 is not there - in either language, instead of claiming the
+  // backup holds no versions and sending the operator to push. It names no other
+  // version, because none was checked. The refusal comes before anything is
+  // written, so the shared vault stays as E5 left it.
+  tests.push(
+    await runTest('E5b', 'bfs pull --version 0 with v1..v2 present -> only "version 0 not found"', () => {
+      // --lang is saved as the user's language, so it gets a config home of its own
+      // - otherwise every later suite would run in Polish.
+      const langEnv: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: path.join(path.dirname(ctx.vaultDir), 'e5b-lang-home') };
+      const en = runBfs(['--lang', 'en', 'pull', '--version', '0', '--force', '--yes'], ctx.vaultDir, undefined, langEnv);
+      assert(en.status !== 0, `pull of a missing version 0 should refuse, got exit ${en.status ?? 'null'}`);
+      const enOut = en.stdout + en.stderr;
+      assert(enOut.includes('Version 0 was not found.'), `EN refusal must name version 0: ${enOut.slice(0, 400)}`);
+      assert(!enOut.includes('bfs pull --version'), `EN refusal must not point at a version nobody checked: ${enOut.slice(0, 400)}`);
+      assert(!enOut.includes('No versions available'), `EN refusal must not deny the versions that exist: ${enOut.slice(0, 400)}`);
+
+      const pl = runBfs(['--lang', 'pl', 'pull', '--version', '0', '--force', '--yes'], ctx.vaultDir, undefined, langEnv);
+      assert(pl.status !== 0, `pull of a missing version 0 should refuse, got exit ${pl.status ?? 'null'}`);
+      const plOut = pl.stdout + pl.stderr;
+      assert(plOut.includes('Nie znaleziono wersji 0.'), `PL refusal must name version 0: ${plOut.slice(0, 400)}`);
+      assert(!plOut.includes('bfs pull --version'), `PL refusal must not point at a version nobody checked: ${plOut.slice(0, 400)}`);
+      assert(!plOut.includes('Brak dostępnych wersji'), `PL refusal must not deny the versions that exist: ${plOut.slice(0, 400)}`);
+    }),
+  );
+
   // E6 runs in its own vault so it can leave the working copy on an older version
   // without disturbing the shared one the later suites read. A push whose working
   // copy lags the latest reaches the version-switch confirmation; a smoke run has

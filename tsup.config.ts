@@ -1,6 +1,6 @@
 import { defineConfig } from 'tsup';
 
-const shared = { format: ['esm'] as const, target: 'node24' as const, outDir: 'dist', external: ['@node-rs/argon2', '@subspace/reed-solomon-erasure.wasm'] };
+const shared = { format: ['esm'] as const, target: 'node24' as const, outDir: 'dist', external: ['@subspace/reed-solomon-erasure.wasm'] };
 
 // Two builds: the CLI binary (needs shebang) and the adapter library
 // (needs .d.ts, no shebang). The CLI config cleans dist first; the library

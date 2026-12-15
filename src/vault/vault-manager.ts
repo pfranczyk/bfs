@@ -25,7 +25,7 @@ import { assertSchemeReady, inspectInitTarget, MIN_PROVIDERS, readConfig, writeC
 import type { HealReport } from './heal.js';
 import { applyHealthChange, deleteManifest, listManifests, listUnrecoveredVersions, readManifest, writeManifest } from './manifest.js';
 import { confirmRecoveredLocations } from './recovered-locations.js';
-import { cacheWriteFailure, createCacheSink, createScratchDir, createScratchSink, prepareExplicitTempDir, removeScratchDir, scratchWriteFailure, validateConfigDir } from './scratch-dir.js';
+import { cacheWriteFailure, createCacheSink, createScratchDir, createScratchSink, prepareExplicitTempDir, removeScratchDir, resolveVaultDir, scratchWriteFailure, validateConfigDir } from './scratch-dir.js';
 import { DEFAULT_STATE, readState, writeState } from './state.js';
 import { assertNoForeignVault } from './vault-collision.js';
 import { rebuildVersionManifest, type VersionShardEntry } from './version-rebuild.js';
@@ -76,9 +76,9 @@ export interface PullOptions {
    * Defaults to false (standalone CLI: abort with PullSkippedError).
    */
   interactive?: boolean;
-  /** Directory for the pull scratch dir (downloaded parts). Defaults to os.tmpdir(). */
+  /** Directory for the pull scratch dir (downloaded parts). Defaults to os.tmpdir(); a relative path is resolved against rootDir. */
   tempDir?: string;
-  /** Overrides cache directory for pull.blob.pending. Defaults to {rootDir}/.bfs/cache. */
+  /** Overrides cache directory for pull.blob.pending. Defaults to {rootDir}/.bfs/cache; a relative path is resolved against rootDir. */
   cacheDir?: string;
   /**
    * When true, pull continues even if some external adapters are missing
@@ -1503,10 +1503,13 @@ export async function pull(rootDir: string, options: PullOptions): Promise<PullR
   // number on the storage, so the state alone does not prove there is nothing
   // to restore - a manifest for version 0, or a recovery's record that version 0
   // is on the storage but not recovered, proves there is.
-  if (targetVersion === 0 && !(await _versionZeroExists(rootDir))) throw new BfsError(t('no_versions_available'));
+  if (targetVersion === 0 && !(await _versionZeroExists(rootDir))) {
+    throw new BfsError(options.version === undefined ? t('no_versions_available') : await _describeAbsentVersionZero(rootDir, state.latest_version));
+  }
 
-  // Priority: CLI flag -> config.json -> default
-  const cacheDir = options.cacheDir ?? config.cache_dir ?? path.join(rootDir, '.bfs', 'cache');
+  // Priority: CLI flag -> config.json -> default. A relative directory names the
+  // one beside this backup, whatever directory the process started in.
+  const cacheDir = resolveVaultDir(rootDir, options.cacheDir ?? config.cache_dir ?? path.join(rootDir, '.bfs', 'cache'));
   const blobCachePath = path.join(cacheDir, 'pull.blob.pending');
   await validateConfigDir(cacheDir, 'cache-dir');
 
@@ -1530,7 +1533,8 @@ export async function pull(rootDir: string, options: PullOptions): Promise<PullR
     // The password that opened the location map decrypts the data too, so it
     // carries over - asking a second time would read as the first answer having
     // been rejected.
-    const downloadOptions: PullOptions = lazy?.password != null ? { ...options, password: lazy.password } : options;
+    const configuredTempDir = options.tempDir ?? config.temp_dir ?? null;
+    const downloadOptions: PullOptions = { ...options, ...(configuredTempDir !== null ? { tempDir: resolveVaultDir(rootDir, configuredTempDir) } : {}), ...(lazy?.password != null ? { password: lazy.password } : {}) };
     const result = await _downloadAndVerifyBlob({ config, manifest, rootDir, cacheDir, blobCachePath, isV2, targetVersion, workingVersion: state.working_version, options: downloadOptions });
     plainBlob = result.plainBlob;
     shardFailures = result.shardFailures;
@@ -1545,6 +1549,21 @@ export async function pull(rootDir: string, options: PullOptions): Promise<PullR
 async function _versionZeroExists(rootDir: string): Promise<boolean> {
   if ((await readManifest(rootDir, 0)) !== null) return true;
   return (await listUnrecoveredVersions(rootDir)).includes(0);
+}
+
+/**
+ * Words the refusal of a version 0 the operator asked for by number, when this
+ * directory holds no record of it. A plain pull never gets here: it did not ask
+ * for version 0, so naming that number would answer a question nobody put.
+ *
+ * With no version recorded at all, nothing has been pushed and the backup holds
+ * no versions. Once any version is recorded, that claim may be false: version 0
+ * is just one more missing version, and the refusal states exactly that - the
+ * absence was checked, nothing about the other versions was.
+ */
+async function _describeAbsentVersionZero(rootDir: string, latestVersion: number): Promise<string> {
+  const anyRecorded = latestVersion > 0 || (await listManifests(rootDir)).length > 0 || (await listUnrecoveredVersions(rootDir)).length > 0;
+  return anyRecorded ? fmt('version_not_found', '0') : t('no_versions_available');
 }
 
 /**

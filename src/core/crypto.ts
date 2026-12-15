@@ -1,8 +1,7 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
+import { argon2Sync, createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import type { Readable, TransformCallback } from 'node:stream';
 import { Transform } from 'node:stream';
 
-import { Algorithm, hashRawSync } from '@node-rs/argon2';
 import type { ShardLocation } from '../types/index.js';
 import { DecryptionError } from './errors.js';
 
@@ -50,7 +49,7 @@ export function generateSalt(): Buffer {
  * @param salt     - 16-byte random salt (from generateSalt or shard header kdf_salt)
  */
 export async function deriveKey(password: string, salt: Buffer): Promise<Buffer> {
-  return hashRawSync(password, { salt, algorithm: Algorithm.Argon2id, outputLen: KEY_SIZE, memoryCost: ARGON2_PARAMS.memoryCost, timeCost: ARGON2_PARAMS.timeCost, parallelism: ARGON2_PARAMS.parallelism });
+  return argon2Sync('argon2id', { message: Buffer.from(password, 'utf8'), nonce: salt, parallelism: ARGON2_PARAMS.parallelism, tagLength: KEY_SIZE, memory: ARGON2_PARAMS.memoryCost, passes: ARGON2_PARAMS.timeCost });
 }
 
 /**

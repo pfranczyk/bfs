@@ -140,16 +140,39 @@ describe('createSpinnerIo', () => {
 
   // --- info / progress ------------------------------------------------------
 
-  it('should write info text onto the spinner line instead of delegating', () => {
+  // Spinner text lives only until the next text change, and a prompt clears it
+  // when it stops the spinner. info carries statements the operator has to read
+  // (the entries just added to .bfsignore), so it prints its own line, with the
+  // spinner paused around it exactly as for warn; the spinner text itself is
+  // left to whatever the command or the last progress update set.
+  it('should print info as its own line with the spinner paused around it', () => {
     const { io, logs } = createMockProviderIO();
-    const { spinner, fake } = makeFakeSpinner({ length: 0 });
+    const { spinner, fake, events } = makeFakeSpinner(logs);
     const wrapped = createSpinnerIo(io, spinner);
+    fake.isSpinning = true;
 
-    wrapped.info('connecting to provider');
+    wrapped.info('Added 1 entry to .bfsignore');
 
-    expect(fake.text).toContain('connecting to provider');
-    // info is rendered on the spinner line, never pushed to the io log.
-    expect(logs).toEqual([]);
+    expect(logs).toEqual([{ level: 'info', message: 'Added 1 entry to .bfsignore' }]);
+    expect(events).toEqual([
+      { kind: 'stop', logsLen: 0 },
+      { kind: 'start', logsLen: 1 },
+    ]);
+    expect(fake.text).not.toContain('Added 1 entry to .bfsignore');
+    expect(fake.isSpinning).toBe(true);
+  });
+
+  it('should print info without starting the spinner when it was idle', () => {
+    const { io, logs } = createMockProviderIO();
+    const { spinner, fake, events } = makeFakeSpinner(logs);
+    const wrapped = createSpinnerIo(io, spinner);
+    fake.isSpinning = false;
+
+    wrapped.info('Encrypting...');
+
+    expect(logs).toEqual([{ level: 'info', message: 'Encrypting...' }]);
+    expect(events).toEqual([]);
+    expect(fake.isSpinning).toBe(false);
   });
 
   it('should render progress label and rounded percent on the spinner line', () => {

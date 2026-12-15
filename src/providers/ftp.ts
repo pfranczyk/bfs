@@ -567,8 +567,8 @@ export class FtpProvider implements StorageProvider {
     } else if (io.interactive === false) {
       // The confirmation would answer itself with "no", and bootstrap turns any
       // throw from here into a silent skip of this storage - so the reason has
-      // to be spoken before the throw, and through warn(): the recovery spinner
-      // routes info() into spinner.text, which a piped run never emits at all.
+      // to be spoken before the throw, as a warning: a storage left out of the
+      // recovery is not progress.
       io.warn(fmtFor(this.io.lang, 'ftp_recovery_no_operator', target));
       throw new ProviderError(fmtFor(this.io.lang, 'ftp_recovery_no_operator', target));
     } else {

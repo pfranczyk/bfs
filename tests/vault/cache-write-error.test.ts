@@ -11,6 +11,7 @@ import { createMockProviderIO } from '../../src/providers/provider.js';
 import type { ProviderConfig, ProviderIO } from '../../src/types/index.js';
 import { PushMode } from '../../src/types/index.js';
 import { readConfig, writeConfig } from '../../src/vault/config.js';
+import { pushLockPath } from '../../src/vault/lockfile.js';
 import { readState } from '../../src/vault/state.js';
 import { init, pull, push } from '../../src/vault/vault-manager.js';
 
@@ -18,9 +19,10 @@ import { init, pull, push } from '../../src/vault/vault-manager.js';
 // system temp, where push stages parity parts and pull stages downloaded ones,
 // and the backup's own cache directory, where the packed blob (push) and the
 // restored blob (pull) are written. Each names itself when it refuses: the
-// directory at fault, the one command that moves it, and the operating system's
-// own reason kept around both - the reason alone cannot say which disk it was,
-// and dropping it would lose what separates a full volume from a read-only one.
+// directory at fault and the operating system's own reason, plus - where the
+// message still carries one - the command that moves it. The reason alone
+// cannot say which disk it was, and dropping it would lose what separates a
+// full volume from a read-only one.
 // These tests hold that split, because a bare errno on a path leaves the
 // operator guessing at both.
 //
@@ -517,5 +519,99 @@ describe('the compressed pack separates a refused cache write from an unreadable
     ).toContain('b.bin');
     const reason = failure.skipped.find((s) => s.path === 'b.bin')?.reason ?? '';
     expect(reason, 'the reason kept for a skipped file must be the one the source gave').toContain('ENOSPC');
+  });
+});
+
+describe('push names the cache directory that refuses the blob of a push that skipped a file', () => {
+  let root: string;
+  let pdirs: string[];
+  let io: ProviderIO;
+  let cacheDir: string;
+
+  beforeEach(async () => {
+    root = await mkTmp('bfs-cacheskip-root-');
+    pdirs = [await mkTmp('bfs-cacheskip-a-'), await mkTmp('bfs-cacheskip-b-'), await mkTmp('bfs-cacheskip-c-')];
+    io = createMockProviderIO({}, root, false).io;
+    await init(root, {
+      vault_name: 'cache-skip',
+      scheme: { data_shards: 2, parity_shards: 1 },
+      encryption: { enabled: false, algorithm: 'aes-256-gcm', kdf: 'argon2id' },
+      // Compression off: the in-memory pack is the only one that writes the
+      // blob to the cache after packing, and compression always packs to disk.
+      compression: { enabled: false, algorithm: 'deflate' },
+      providers: pdirs.map((d, i) => localProvider(`p${i}`, d)),
+      push_mode: PushMode.NewVersion,
+      io,
+    });
+    await fs.writeFile(path.join(root, 'a.txt'), 'kept', 'utf-8');
+    await fs.writeFile(path.join(root, 'b.bin'), 'unreadable', 'utf-8');
+    cacheDir = path.join(root, '.bfs', 'cache');
+  });
+
+  afterEach(async () => {
+    for (const d of [root, ...pdirs]) await fs.rm(d, { recursive: true, force: true });
+  });
+
+  // The budget clears the encoder's reservation at 2/1 - (2N+K) x 256 MiB =
+  // 1280 MiB - so the pack stays in memory whatever the host's memory is.
+  const RAM_PATH_BUDGET_MB = 2048;
+
+  // The message names what happened - which files could not be read, which
+  // directory refused the blob and the operating system's reason - and stops
+  // there: BFS cannot tell a full disk from a read-only one or a wrong setting,
+  // so the decision what to change stays with the operator.
+  it('should name the unreadable files, the cache directory and the reason when the blob kept for `--cache` cannot be written', async () => {
+    readFault.path = path.join(root, 'b.bin');
+    await fs.mkdir(path.join(cacheDir, 'push.blob.pending'), { recursive: true });
+
+    const failure = await failureOf(() => push(root, { io, maxRamMb: RAM_PATH_BUDGET_MB }), 'push over an unreadable file with a refusing cache');
+
+    expect(failure, 'a refused cache write must arrive as a BfsError, not a raw system error').toBeInstanceOf(BfsError);
+    // The raw error already carries the blob's path, so the directory is pinned
+    // where the message names it, followed by the reason in parentheses.
+    expect(failure.message, 'the operator must be told which directory refused').toContain(`${cacheDir} (`);
+    expect(failure.message, "the operating system's reason must survive").toContain('EISDIR');
+    expect(failure.message, 'the file that could not be read must still be named').toContain('b.bin');
+    expect(failure.message, 'the message names the state, it does not prescribe a setting').not.toContain('--cache-dir');
+    // Nothing reached a storage and the blob held in memory is gone: a lock left
+    // behind would put `bfs clear` in front of any retry.
+    await expect(fs.stat(pushLockPath(root)), 'no partial state is left to keep a lock for').rejects.toThrow();
+  });
+
+  it('should keep the cache directory and the reason intact when an unreadable file name holds a placeholder', async () => {
+    // Placeholders are filled in order, so a file name carrying `%s` that came
+    // before the directory would take the directory's place and leave a bare
+    // `%s` where the directory belongs.
+    const odd = '100%sure.bin';
+    await fs.writeFile(path.join(root, odd), 'unreadable', 'utf-8');
+    readFault.path = path.join(root, odd);
+    await fs.mkdir(path.join(cacheDir, 'push.blob.pending'), { recursive: true });
+
+    const failure = await failureOf(() => push(root, { io, maxRamMb: RAM_PATH_BUDGET_MB }), 'push over a file named with a placeholder');
+
+    expect(failure.message, 'the directory must stay where the message names it').toContain(`${cacheDir} (`);
+    expect(failure.message, 'the file must be named as it is').toContain(odd);
+  });
+
+  it('should push from memory past a refusing cache when every file is readable (in-memory pack guard)', async () => {
+    // Holds the precondition of the test above: the in-memory pack never writes
+    // to the cache unless a file was skipped. A pack sent to disk would fail on
+    // the blocked path here, and the test above would stop exercising the write
+    // that keeps the blob of a push that skipped a file.
+    await fs.mkdir(path.join(cacheDir, 'push.blob.pending'), { recursive: true });
+
+    const result = await push(root, { io, maxRamMb: RAM_PATH_BUDGET_MB });
+
+    expect(result.version).toBe(1);
+  });
+
+  it('should keep the blob and report the skipped file when the cache accepts it (A/B control)', async () => {
+    readFault.path = path.join(root, 'b.bin');
+
+    const failure = await failureOf(() => push(root, { io, maxRamMb: RAM_PATH_BUDGET_MB }), 'push over an unreadable file');
+
+    assert(failure instanceof PushSkippedError, 'an unreadable source file must be reported as a skipped file');
+    expect(failure.skipped.map((s) => s.path)).toEqual(['b.bin']);
+    await expect(fs.stat(path.join(cacheDir, 'push.blob.pending')), 'the blob must be kept for `bfs push --cache`').resolves.toBeDefined();
   });
 });

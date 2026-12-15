@@ -21,11 +21,27 @@ async function _pausedAround<T>(spinner: Ora, action: () => Promise<T>): Promise
 }
 
 /**
- * Wraps a ProviderIO so adapter output drives an ora spinner: `info`/`progress`
- * update the spinner line in place, while `warn` and the interactive prompts
- * pause the spinner for their duration so their output does not interleave with
- * the animated spinner line. The spinner is only restarted if it was running
- * before - a prompt or warn fired while the spinner was idle leaves it idle.
+ * Prints a line with the spinner stopped around it, restarting the spinner only
+ * if it was running before. Stopping first keeps the printed line from being
+ * overwritten by the next spinner frame.
+ *
+ * @param spinner - ora spinner to pause while the line is printed
+ * @param print - the delegated output call
+ */
+function _printedAround(spinner: Ora, print: () => void): void {
+  const wasSpinning = spinner.isSpinning;
+  if (wasSpinning) spinner.stop();
+  print();
+  if (wasSpinning) spinner.start();
+}
+
+/**
+ * Wraps a ProviderIO so adapter output drives an ora spinner: `progress`
+ * updates the spinner line in place, while `info`, `warn` and the interactive
+ * prompts pause the spinner for their duration, so each statement stays on the
+ * screen as a line of its own instead of living only until the next spinner
+ * text change. The spinner is only restarted if it was running before - output
+ * or a prompt fired while the spinner was idle leaves it idle.
  *
  * @param io - underlying ProviderIO the wrapper delegates to
  * @param spinner - ora spinner the wrapper drives
@@ -35,16 +51,13 @@ export function createSpinnerIo(io: ProviderIO, spinner: Ora): ProviderIO {
   const wrapped: ProviderIO = {
     ...io,
     info(msg: string): void {
-      spinner.text = chalk.dim(msg);
+      _printedAround(spinner, () => io.info(msg));
     },
     progress(label: string, percent: number): void {
       spinner.text = `${label} ${chalk.dim(`${Math.round(percent)}%`)}`;
     },
     warn(msg: string): void {
-      const wasSpinning = spinner.isSpinning;
-      if (wasSpinning) spinner.stop();
-      io.warn(msg);
-      if (wasSpinning) spinner.start();
+      _printedAround(spinner, () => io.warn(msg));
     },
     ask: (message: string): Promise<string> => _pausedAround(spinner, () => io.ask(message)),
     askSecret: (message: string): Promise<string> => _pausedAround(spinner, () => io.askSecret(message)),

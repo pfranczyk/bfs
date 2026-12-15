@@ -173,4 +173,34 @@ describe('clear', () => {
     // Cache under vaultRoot would mean --cache-dir was ignored.
     expect(calledPaths).not.toContain(path.join(vaultRoot, '.bfs', 'cache', 'push.blob.pending'));
   });
+
+  // --- relative cache directory x --cwd -------------------------------------
+  // A relative cache directory names the one beside the backup, so clear must
+  // reach the data push and pull left there, not a directory next to wherever
+  // the process started.
+
+  it('should resolve a relative config.cache_dir against --cwd', async () => {
+    const vaultRoot = path.resolve(path.sep, 'some', 'vault');
+    mockReadConfig.mockResolvedValue(makeConfig({ cache_dir: path.join('..', 'vault-cache') }) as never);
+
+    await runCmd(['--cwd', vaultRoot, 'clear']);
+
+    const calledPaths = unlinkSpy.mock.calls.map(([p]: [unknown]) => String(p));
+    const anchored = path.resolve(vaultRoot, '..', 'vault-cache');
+    expect(calledPaths).toContain(path.join(anchored, 'push.blob.pending'));
+    expect(calledPaths).toContain(path.join(anchored, 'pull.blob.pending'));
+    expect(calledPaths).not.toContain(path.join('..', 'vault-cache', 'push.blob.pending'));
+  });
+
+  it('should resolve a relative --cache-dir flag against --cwd', async () => {
+    const vaultRoot = path.resolve(path.sep, 'some', 'vault');
+
+    await runCmd(['--cwd', vaultRoot, 'clear', '--cache-dir', path.join('..', 'once-cache')]);
+
+    const calledPaths = unlinkSpy.mock.calls.map(([p]: [unknown]) => String(p));
+    const anchored = path.resolve(vaultRoot, '..', 'once-cache');
+    expect(calledPaths).toContain(path.join(anchored, 'push.blob.pending'));
+    expect(calledPaths).toContain(path.join(anchored, 'pull.blob.pending'));
+    expect(calledPaths).not.toContain(path.join('..', 'once-cache', 'push.blob.pending'));
+  });
 });
