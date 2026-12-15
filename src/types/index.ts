@@ -71,9 +71,15 @@ export interface VaultConfig {
   compression: { enabled: boolean; algorithm: 'deflate' };
   push_mode: PushMode;
   providers: ProviderConfig[];
-  /** Overrides default .bfs/cache directory. Defaults to {rootDir}/.bfs/cache when null/absent. */
+  /**
+   * Overrides default .bfs/cache directory. Defaults to {rootDir}/.bfs/cache when null/absent.
+   * `bfs config` stores it absolute; a relative value is resolved against rootDir.
+   */
   cache_dir?: Nullable<string>;
-  /** Overrides default os.tmpdir() for temporary files. Defaults to os.tmpdir() when null/absent. */
+  /**
+   * Overrides default os.tmpdir() for temporary files. Defaults to os.tmpdir() when null/absent.
+   * `bfs config` stores it absolute; a relative value is resolved against rootDir.
+   */
   temp_dir?: Nullable<string>;
   /** RAM limit for RS encoding (MB). null/undefined = auto (25% os.totalmem()). */
   max_ram_mb?: Nullable<number>;
@@ -277,9 +283,9 @@ export interface PushOptions {
    * retry; non-interactive mode throws PushExcludedError (CLI exit code 3).
    */
   allowExcluded?: boolean;
-  /** Directory for the push scratch dir (parity parts). Defaults to os.tmpdir(). */
+  /** Directory for the push scratch dir (parity parts). Defaults to os.tmpdir(); a relative path is resolved against rootDir. */
   tempDir?: string;
-  /** Overrides cache directory for push.blob.pending. Defaults to {rootDir}/.bfs/cache. */
+  /** Overrides cache directory for push.blob.pending. Defaults to {rootDir}/.bfs/cache; a relative path is resolved against rootDir. */
   cacheDir?: string;
   /** Overrides config.max_ram_mb for this push operation. */
   maxRamMb?: number;

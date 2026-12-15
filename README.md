@@ -36,11 +36,10 @@ bfs pull
 
 ## Requirements
 
-- Node.js >= 24 - newer than what Debian stable and Ubuntu LTS ship, so install it
+- Node.js >= 24.7 - newer than what Debian stable and Ubuntu LTS ship, so install it
   from [NodeSource](https://github.com/nodesource/distributions) or a version
   manager (nvm, fnm) rather than your distribution's package manager
 - Minimum 4 GB RAM (BFS uses ~25% of system memory for Reed-Solomon encoding)
-- **Windows only:** [Microsoft Visual C++ Redistributable 2015-2022 (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) - required by the Argon2 native binding (Windows 11 desktop typically has this pre-installed; Windows Server usually does not)
 
 ## Installation
 

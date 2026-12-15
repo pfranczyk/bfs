@@ -843,8 +843,7 @@ export class SshProvider implements StorageProvider {
       io.info(fmtFor(this.io.lang, 'ssh_recovery_target', target, remotePath, fingerprint));
     } else if (io.interactive === false) {
       // See the FTP twin: the throw is swallowed by bootstrap's degraded skip,
-      // and info() disappears into the recovery spinner's text, so the reason
-      // reaches the operator through warn() or not at all.
+      // so the reason reaches the operator through this warning or not at all.
       io.warn(fmtFor(this.io.lang, 'ssh_recovery_no_operator', target));
       throw new ProviderError(fmtFor(this.io.lang, 'ssh_recovery_no_operator', target));
     } else {

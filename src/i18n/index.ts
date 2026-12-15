@@ -608,6 +608,8 @@ export interface Strings {
   vault_no_cached_blob_push: string;
   /** %s = count, %s = file list */
   vault_push_skipped_confirm: string;
+  /** %s = cache directory, %s = operating system's reason, %s = count, %s = file list (last: a file name may itself hold %s) */
+  push_skipped_cache_write_failed: string;
   vault_ask_encrypt_password: string;
   vault_ask_confirm_password: string;
   vault_encrypting: string;

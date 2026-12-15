@@ -4,10 +4,9 @@ export default defineConfig({
   test: {
     globals: false,
     passWithNoTests: true,
-    // @node-rs/argon2 uses WASM (via @emnapi/core) which cannot initialize
-    // its worker-thread pool inside Vitest's worker-thread sandbox.
-    // Using 'forks' runs each test file in a child process with a full Node.js
-    // environment, letting the WASM module load correctly.
+    // Some tests call process.chdir(), which Node.js refuses inside worker
+    // threads. 'forks' runs each test file in a child process with a full
+    // Node.js environment instead.
     pool: 'forks',
     // A ceiling for a hang, not a speed budget. Encrypted tests spend most of
     // their time in Argon2, which slows down several-fold when the machine is

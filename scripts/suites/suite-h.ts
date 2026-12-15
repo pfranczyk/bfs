@@ -31,6 +31,9 @@ import { readJson } from '../smoke-vault.js';
  *   marks the value, config.json stays as it was (H18)
  * - under push_mode ask, the overwrite question speaks the interface language,
  *   quoted by the refusal of a run with no terminal (H19)
+ * - bfs --cwd <backup> config stores a relative --cache-dir / --temp-dir as the
+ *   absolute path under the backup and shows that path; an absolute path is
+ *   stored as given (H20)
  */
 export async function suiteH(ctx: SmokeContext): Promise<SuiteResult> {
   const tests: TestResult[] = [];
@@ -463,6 +466,54 @@ export async function suiteH(ctx: SmokeContext): Promise<SuiteResult> {
         assert(plOut.includes('Ten przebieg nie zadaje pytań'), `expected the Polish refusal in: ${plOut.slice(0, 600)}`);
         assert(plOut.includes('Utworzyć nową wersję v2 czy nadpisać v1?'), `expected the Polish question in: ${plOut.slice(0, 600)}`);
         assert(!plOut.includes('Create new version'), `the question must not be asked in English under --lang pl: ${plOut.slice(0, 600)}`);
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  // A relative cache/temp directory stored as typed names a different
+  // directory for every command started somewhere else, `--cwd` or not. The
+  // run below goes through `--cwd` from the project root, so a setting
+  // anchored at the process directory lands beside the repository and is told
+  // apart from one anchored at the backup.
+  tests.push(
+    await runTest('H20', 'bfs --cwd <backup> config: a relative --cache-dir / --temp-dir is stored absolute under the backup and shown so (EN + PL)', async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bfs-smoke-h20-'));
+      const vaultDir = path.join(root, 'vault');
+      const providers = ['p1', 'p2', 'p3'].flatMap((id) => ['--provider', `local:${id} --path ${path.join(root, id)}`]);
+      await fs.mkdir(vaultDir);
+      await fs.writeFile(path.join(vaultDir, 'hello.txt'), 'hello world');
+      const configPath = path.join(vaultDir, '.bfs', 'config.json');
+      const env: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: path.join(root, 'xdg') };
+      const stored = async (key: string): Promise<unknown> => (JSON.parse(await fs.readFile(configPath, 'utf8')) as Record<string, unknown>)[key];
+      try {
+        const initRun = runBfs(['--lang', 'en', 'init', 'h20', '--ci', '--no-enc', '--data-shards', '2', '--parity-shards', '1', ...providers], vaultDir, undefined, env);
+        assert(initRun.status === 0, `init: exit ${initRun.status ?? 'null'}\n${(initRun.stdout + initRun.stderr).slice(0, 600)}`);
+
+        const cacheDir = path.join(root, 'h20-cache');
+        const tempDir = path.join(root, 'h20-temp');
+        const en = runBfs(['--lang', 'en', 'config', '--cache-dir', '../h20-cache', '--temp-dir', '../h20-temp'], vaultDir, undefined, env, true);
+        const enOut = en.stdout + en.stderr;
+        assert(en.status === 0, `config: exit ${en.status ?? 'null'}\n${enOut.slice(0, 600)}`);
+        assert((await stored('cache_dir')) === cacheDir, `cache_dir must be stored absolute under the backup (${cacheDir}), got: ${JSON.stringify(await stored('cache_dir'))}`);
+        assert((await stored('temp_dir')) === tempDir, `temp_dir must be stored absolute under the backup (${tempDir}), got: ${JSON.stringify(await stored('temp_dir'))}`);
+        assert(enOut.includes(`cache-dir: ${cacheDir}`), `the confirmation must show the stored path: ${enOut.slice(0, 600)}`);
+        assert(!enOut.includes('../h20-cache'), `the confirmation must not show the relative form: ${enOut.slice(0, 600)}`);
+
+        const pl = runBfs(['--lang', 'pl', 'config', '--cache-dir', '../h20-cache-pl'], vaultDir, undefined, env, true);
+        const plOut = pl.stdout + pl.stderr;
+        const plCacheDir = path.join(root, 'h20-cache-pl');
+        assert(pl.status === 0, `config (pl): exit ${pl.status ?? 'null'}\n${plOut.slice(0, 600)}`);
+        assert(plOut.includes('Ustawienia zaktualizowane:'), `expected the Polish confirmation in: ${plOut.slice(0, 600)}`);
+        assert(plOut.includes(`cache-dir: ${plCacheDir}`), `the Polish confirmation must show the stored path: ${plOut.slice(0, 600)}`);
+        assert(!plOut.includes('../h20-cache-pl'), `the Polish confirmation must not show the relative form: ${plOut.slice(0, 600)}`);
+
+        // A/B control: an absolute path is stored as given.
+        const absolute = path.join(root, 'shared-cache');
+        const abs = runBfs(['--lang', 'en', 'config', '--cache-dir', absolute], vaultDir, undefined, env, true);
+        assert(abs.status === 0, `config (absolute): exit ${abs.status ?? 'null'}\n${(abs.stdout + abs.stderr).slice(0, 400)}`);
+        assert((await stored('cache_dir')) === absolute, `an absolute cache_dir must be stored as given, got: ${JSON.stringify(await stored('cache_dir'))}`);
       } finally {
         await fs.rm(root, { recursive: true, force: true });
       }

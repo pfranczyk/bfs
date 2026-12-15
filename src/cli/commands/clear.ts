@@ -5,6 +5,7 @@ import { isEnoent } from '../../core/fs-utils.js';
 import { fmt, t } from '../../i18n/index.js';
 import { readConfig } from '../../vault/config.js';
 import { pushLockPath, repairLockPath } from '../../vault/lockfile.js';
+import { resolveVaultDir } from '../../vault/scratch-dir.js';
 import { resolveCwd } from '../cwd.js';
 import { CommandAbort, error, info, success } from '../ui.js';
 
@@ -17,7 +18,8 @@ import { CommandAbort, error, info, success } from '../ui.js';
  *   <rootDir>/.bfs/repair.lock
  *
  * Cache directory resolution: --cache-dir flag -> config.cache_dir ->
- * {rootDir}/.bfs/cache. Per-file info is emitted for every file actually
+ * {rootDir}/.bfs/cache; a relative path is resolved against rootDir, where
+ * push and pull keep the data. Per-file info is emitted for every file actually
  * removed. ENOENT is tolerated; any other failure (e.g. EPERM) is rethrown.
  *
  * @param program - Commander program to attach the command to
@@ -30,7 +32,7 @@ export function registerClear(program: Command): void {
     .action(async (opts: { cacheDir?: string }, cmd: Command) => {
       const rootDir = resolveCwd(cmd);
       const config = await readConfig(rootDir);
-      const cacheDir = opts.cacheDir ?? config?.cache_dir ?? path.join(rootDir, '.bfs', 'cache');
+      const cacheDir = resolveVaultDir(rootDir, opts.cacheDir ?? config?.cache_dir ?? path.join(rootDir, '.bfs', 'cache'));
 
       // Note: variable name `entry` (not `t`) to avoid shadowing the i18n helper.
       const targets: Array<{ label: string; path: string }> = [

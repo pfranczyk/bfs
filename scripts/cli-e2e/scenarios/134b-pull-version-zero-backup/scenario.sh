@@ -8,10 +8,11 @@
 # The backup comes from tests/fixtures/v0-backup-0.14.4, written by the released
 # code path and frozen byte for byte; only the storage paths in config.json are
 # pointed at this sandbox. Control: a fresh init with no push still reports that
-# there is nothing to restore.
+# there is nothing to restore; once it has pushed, version 0 asked for by number
+# is reported as not found, and nothing more.
 
 SCENARIO_NAME="pull restores a backup written as version 0"
-SCENARIO_DESC="frozen v0 backup from 0.14.4: plain pull and pull --version 0 restore byte-for-byte; next push creates v1 and keeps v0; v0 left as a not-recovered marker is rebuilt by pull; fresh init still has nothing to pull"
+SCENARIO_DESC="frozen v0 backup from 0.14.4: plain pull and pull --version 0 restore byte-for-byte; next push creates v1 and keeps v0; v0 left as a not-recovered marker is rebuilt by pull; fresh init still has nothing to pull; after a push, pull --version 0 reports version 0 not found"
 REQUIRES_LOCAL=3
 REQUIRES_FTP=0
 
@@ -80,5 +81,25 @@ scenario_run() {
   run_bfs "$fresh" pull --yes
   assert_fail
   assert_out_contains "No versions available"
+  run_bfs "$fresh" pull --version 0 --yes
+  assert_fail
+  assert_out_contains "No versions available"
+
+  # Once versions exist, asking for version 0 by number states only what was
+  # checked - version 0 is not there - instead of claiming the backup holds no
+  # versions and sending the operator to push. It names no other version, because
+  # none was checked.
+  make_fixtures "$fresh"
+  run_bfs "$fresh" push
+  assert_ok
+  run_bfs "$fresh" pull --version 0 --yes
+  assert_fail
+  assert_out_contains 'Version 0 was not found.'
+  if printf '%s' "$BFS_OUT" | grep -qF "No versions available"; then
+    _fail "pull --version 0 with version 1 present must not claim there are no versions"
+  fi
+  if printf '%s' "$BFS_OUT" | grep -qF "bfs pull --version"; then
+    _fail "pull --version 0 must not point at a version nobody checked"
+  fi
   return 0
 }

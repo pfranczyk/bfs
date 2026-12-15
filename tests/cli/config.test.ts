@@ -5,6 +5,8 @@
  * Uses captureConsole() to assert on user-facing output.
  */
 
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLang, tFor } from '../../src/i18n/index.js';
 import { captureConsole, makeConfig, runCmd, runCmdExitCode } from './_helpers.js';
@@ -103,6 +105,80 @@ describe('config', () => {
     await runCmd(['config', '--temp-dir', '/custom/tmp']);
 
     expect(mockWriteConfig).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ temp_dir: '/custom/tmp' }));
+  });
+
+  // --- Relative directory settings: anchored at the backup's directory ------
+
+  // A relative cache_dir / temp_dir stored as typed is resolved by every later
+  // command against whatever directory that command happens to start in, so
+  // one setting names a different directory on every run made from somewhere
+  // else - and `bfs --cwd` does not change that. The writer therefore anchors
+  // a relative path at the backup's directory (`--cwd` when given), checks
+  // that directory and stores it absolute, the way the local storage adapter
+  // treats a relative `--path` passed as a flag. An absolute path is taken as
+  // given.
+
+  describe('relative directory settings', () => {
+    const vaultDir = path.resolve(os.tmpdir(), 'bfs-config-anchor', 'vault');
+    const statPaths = (): string[] => mockStat.mock.calls.map((call) => String(call[0]));
+
+    it('should store a relative --cache-dir absolute, anchored at the --cwd backup directory', async () => {
+      mockReadConfig.mockResolvedValue(makeConfig() as never);
+      const expected = path.resolve(vaultDir, 'mycache');
+
+      const result = await runCmd(['--cwd', vaultDir, 'config', '--cache-dir', './mycache']);
+
+      expect(result).toBe('ok');
+      expect(mockWriteConfig).toHaveBeenCalledWith(vaultDir, expect.objectContaining({ cache_dir: expected }));
+    });
+
+    it('should check the directory it stores, not one anchored at the process directory', async () => {
+      mockReadConfig.mockResolvedValue(makeConfig() as never);
+
+      await runCmd(['--cwd', vaultDir, 'config', '--cache-dir', './mycache']);
+
+      expect(statPaths(), 'the check must look where the setting will point').toContain(path.resolve(vaultDir, 'mycache'));
+      expect(statPaths(), 'a check of the process directory validates a path that is never stored').not.toContain(path.resolve('mycache'));
+    });
+
+    it('should store a relative --temp-dir absolute, anchored at the --cwd backup directory', async () => {
+      mockReadConfig.mockResolvedValue(makeConfig() as never);
+      const expected = path.resolve(vaultDir, 'mytemp');
+
+      await runCmd(['--cwd', vaultDir, 'config', '--temp-dir', './mytemp']);
+
+      expect(mockWriteConfig).toHaveBeenCalledWith(vaultDir, expect.objectContaining({ temp_dir: expected }));
+      expect(statPaths()).toContain(expected);
+    });
+
+    it('should show the absolute path it stored in the confirmation', async () => {
+      mockReadConfig.mockResolvedValue(makeConfig() as never);
+
+      await runCmd(['--cwd', vaultDir, 'config', '--cache-dir', './mycache']);
+
+      const shown = capture.logs.join('\n');
+      expect(shown).toContain(path.resolve(vaultDir, 'mycache'));
+      expect(shown).not.toContain('cache-dir: ./mycache');
+    });
+
+    it('should anchor a relative path at the process directory when --cwd is absent, since that is the backup directory', async () => {
+      mockReadConfig.mockResolvedValue(makeConfig() as never);
+
+      await runCmd(['config', '--cache-dir', './mycache']);
+
+      expect(mockWriteConfig).toHaveBeenCalledWith(process.cwd(), expect.objectContaining({ cache_dir: path.resolve(process.cwd(), 'mycache') }));
+    });
+
+    it('should store an absolute --cache-dir as given, without the --cwd directory (A/B control)', async () => {
+      // Control for the anchoring: an absolute path already names one
+      // directory, so prefixing the backup directory would point elsewhere.
+      mockReadConfig.mockResolvedValue(makeConfig() as never);
+      const absolute = path.resolve(os.tmpdir(), 'bfs-config-anchor', 'shared-cache');
+
+      await runCmd(['--cwd', vaultDir, 'config', '--cache-dir', absolute]);
+
+      expect(mockWriteConfig).toHaveBeenCalledWith(vaultDir, expect.objectContaining({ cache_dir: absolute }));
+    });
   });
 
   // --- Reset cache_dir ------------------------------------------------------

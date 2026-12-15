@@ -7,7 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-15
+
+### Changed
+
+- **BFS needs Node.js 24.7 or newer and no longer ships a native Argon2
+  package.** The encryption key is now derived by the Argon2id built into
+  Node.js, so `bfs` starts on every platform Node.js runs on - before, a
+  platform without a prebuilt `@node-rs/argon2` binary could not run any
+  command, not even `bfs pull` of a backup made with `--no-enc`. On Windows the
+  Microsoft Visual C++ Redistributable is no longer required. The key is the
+  same, so every encrypted backup made by an earlier version opens with the
+  same password. Node.js 24.0 to 24.6 is no longer supported.
+
 ### Fixed
+
+- **A relative cache or temp directory always means the same directory.**
+  `bfs config --cache-dir ../cache` stored the path as typed, and every later
+  command resolved it against the directory it was started in, so with
+  `bfs --cwd` one setting meant a different directory for each place a
+  command ran from. A push could keep its backup data in one directory while
+  `bfs push --cache` started from elsewhere looked in another and found
+  nothing. `bfs config` now resolves a relative `--cache-dir` / `--temp-dir`
+  against the backup's directory (`--cwd` when given), checks that directory,
+  and stores the absolute path, which its confirmation shows; an absolute path
+  is stored as given. A relative path already in config.json from an earlier
+  version, a relative `--cache-dir` / `--temp-dir` given to `bfs push` or
+  `bfs pull`, and a relative `--cache-dir` given to `bfs clear` are resolved
+  against the backup's directory too.
+
+- **`bfs push` and `bfs pull` no longer fail when their output cannot be
+  written.** With error output sent into the same pipe,
+  `bfs push 2>&1 | head -n 1` and `bfs pull 2>&1 | head -n 1` ended with exit
+  code 1 once `head` had taken its line and gone, even when the backup or the
+  restore had been done. When a line was printed before the work started
+  (`bfs --lang en push 2>&1 | head -n 1`), they stopped right there: no new
+  version, not a single file restored. Error output sent to a full disk
+  (`bfs push 2>/dev/full`) stopped push before its work as well. Both now
+  finish their work and exit 0; the lines that could not be written are lost.
+
+- **`bfs push` that skips unreadable files and cannot keep its backup data
+  says what happened.** When files could not be read, push keeps the backup
+  data in the backup's cache directory for `bfs push --cache`. For an
+  uncompressed backup small enough to be packed in memory, a cache directory
+  that refused it stopped push with a bare system error, such as
+  `EISDIR: illegal operation on a directory`. The files that could not be read
+  were not listed, and the next `bfs push` was refused until `bfs clear` was
+  run. The refusal now lists the files that could not be read and names the
+  cache directory together with the system's reason, and the next push no
+  longer needs `bfs clear` first.
+
+- **`bfs push` after a recovery shows the locations it asks you to confirm.**
+  A backup rebuilt by `bfs recovery` asks, before its first push (and before
+  `bfs provider remove` relocates or rebuilds storage), whether backup data may
+  be sent to the recovered locations. On a terminal `bfs push` never showed the
+  list of those locations, so the question was put with nothing to judge. The
+  locations are now part of the question itself. A run with nobody to ask
+  prints them before it refuses.
+
+- **Status lines during push, pull and recovery stay on the screen.** Lines such
+  as the confirmation that entries were added to `.bfsignore`, or the step being
+  run, were shown only in the progress indicator and replaced by whatever came
+  next. They now print as lines of their own, also in runs without a terminal,
+  where they did not appear at all.
 
 - **A RAM limit of 0 (or below) saved by an earlier release is no longer used
   silently.** Releases before 0.15.0 accepted `bfs config --max-ram 0`, and
@@ -64,6 +126,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   speaks your language.** With push mode `ask` and a version on disk, `bfs push`
   asked it in English whatever language the interface was set to. It now
   follows the interface language like every other question.
+
+- **`bfs recovery` names the storage that could not supply the location map
+  the way your configuration does.** When the storage you recovered from
+  (`--bootstrap`) held the part that could not supply it, the line named it
+  `bootstrap-local` (or `bootstrap-<type>`), a name no command accepts. It now
+  uses the storage name recorded in the backup, as the line about a differing
+  key salt does.
+
+- **`bfs pull --version 0` no longer claims the backup has no versions when
+  later ones exist.** Version 0 is not where backups start, and asking for it
+  by number in a backup that holds version 1 and later answered "No versions
+  available. Run `bfs push` first.", which was false. It now answers "Version 0
+  was not found." A backup with nothing pushed still answers that there are no
+  versions, and a backup written as version 0 by an earlier release is still
+  restored.
 
 ## [0.15.0] - 2026-11-25
 
@@ -1953,7 +2030,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial release.
 
-[Unreleased]: https://github.com/pfranczyk/bfs/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/pfranczyk/bfs/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/pfranczyk/bfs/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/pfranczyk/bfs/compare/v0.14.7...v0.15.0
 [0.14.7]: https://github.com/pfranczyk/bfs/compare/v0.14.6...v0.14.7
 [0.14.6]: https://github.com/pfranczyk/bfs/compare/v0.14.5...v0.14.6

@@ -3,7 +3,7 @@ import type { Command } from 'commander';
 import { fmt, t } from '../../i18n/index.js';
 import type { PushMode, VaultConfig } from '../../types/index.js';
 import { isZeroRamBudget, readConfig, writeConfig } from '../../vault/config.js';
-import { validateConfigDir } from '../../vault/scratch-dir.js';
+import { resolveVaultDir, validateConfigDir } from '../../vault/scratch-dir.js';
 import { resolveCwd } from '../cwd.js';
 import { parseMaxRamFlag } from '../parse-max-ram.js';
 import { parsePushModeFlag } from '../parse-push-mode.js';
@@ -42,13 +42,13 @@ interface ConfigChanges {
  * only writer of `cache_dir` / `temp_dir` cannot store a value its own readers
  * refuse. A leaf that does not exist yet is accepted - push and pull create it.
  *
- * @param dir - Path given on the command line
+ * @param dir - Path to store, already resolved against the backup directory
  * @param flag - Which setting is being written (`cache-dir` / `temp-dir`)
  * @throws CommandAbort after printing why the path was refused and how to fix it
  */
 async function assertUsableDir(dir: string, flag: 'cache-dir' | 'temp-dir'): Promise<void> {
   try {
-    await validateConfigDir(path.resolve(dir), flag);
+    await validateConfigDir(dir, flag);
   } catch (err: unknown) {
     error(err instanceof Error ? err.message : String(err));
     throw new CommandAbort();
@@ -106,7 +106,7 @@ async function _runConfig(rootDir: string, config: VaultConfig, opts: ConfigOpts
     return;
   }
 
-  const changes = await _resolveChanges(opts);
+  const changes = await _resolveChanges(rootDir, opts);
   const changed = _applyChanges(config, changes);
   await writeConfig(rootDir, config);
 
@@ -120,13 +120,14 @@ async function _runConfig(rootDir: string, config: VaultConfig, opts: ConfigOpts
 
 /**
  * Turns the typed flags into the values to write, refusing the command on the
- * first value it cannot accept - before anything is written.
+ * first value it cannot accept - before anything is written. A relative
+ * directory is stored absolute, anchored at the backup directory.
  */
-async function _resolveChanges(opts: ConfigOpts): Promise<ConfigChanges> {
+async function _resolveChanges(rootDir: string, opts: ConfigOpts): Promise<ConfigChanges> {
   const features = _parseFeatureFlags(opts.on ?? [], opts.off ?? []);
   const pushMode = opts.pushMode !== undefined ? parsePushModeFlag(opts.pushMode) : undefined;
-  const cacheDir = _resettable(opts.cacheDir, opts.reset);
-  const tempDir = _resettable(opts.tempDir, opts.reset);
+  const cacheDir = _anchored(rootDir, _resettable(opts.cacheDir, opts.reset));
+  const tempDir = _anchored(rootDir, _resettable(opts.tempDir, opts.reset));
   if (typeof cacheDir === 'string') await assertUsableDir(cacheDir, 'cache-dir');
   if (typeof tempDir === 'string') await assertUsableDir(tempDir, 'temp-dir');
 
@@ -142,6 +143,11 @@ async function _resolveChanges(opts: ConfigOpts): Promise<ConfigChanges> {
 function _resettable(value: string | true | undefined, reset: boolean | undefined): Nullable<string> | undefined {
   if (value === undefined) return undefined;
   return reset === true || value === true ? null : value;
+}
+
+/** Resolves a directory value to store against the backup directory; reset and absent pass through. */
+function _anchored(rootDir: string, value: Nullable<string> | undefined): Nullable<string> | undefined {
+  return typeof value === 'string' ? resolveVaultDir(rootDir, value) : value;
 }
 
 /**

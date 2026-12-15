@@ -19,11 +19,9 @@ import type { ProviderConfig, ProviderIO } from '../../src/types/index.js';
 // command only works in the order the sentence gives it: delete .bfs/ first.
 //
 // WHERE that sentence goes is load-bearing, so only warn() counts here. The
-// throw is swallowed by the caller. `debug()` is silenced without `bfs --debug`.
-// And `info()` is worse than either during a recovery: registerRecovery hands
-// adapters a createSpinnerIo wrapper (src/cli/spinner-io.ts) whose info() only
-// assigns spinner.text - overwritten on a terminal, never emitted at all down a
-// pipe. warn() is the one channel that stops the spinner and prints.
+// throw is swallowed by the caller, and `debug()` is silenced without
+// `bfs --debug`. A storage left out of the recovery is a warning, not progress,
+// so the sentence is pinned to the warning channel.
 //
 // The pair with a real operator is deliberate: someone who has just refused this
 // host must not be handed the command that pre-approves it.
@@ -38,7 +36,7 @@ function sshConfig(): ProviderConfig {
   return { id: 'ssh-1', type: 'ssh', adapterPackage: null, config: { host: 'sshhost', port: 22, user: 'u', password: 'p', path: '/backup', auth_method: 'password' } };
 }
 
-/** The only channel that reaches the operator through the recovery spinner. */
+/** Every warning the hook raised, joined - the channel a skipped storage is reported on. */
 function warned(logs: Array<{ level: 'info' | 'debug' | 'warn'; message: string }>): string {
   return logs
     .filter((l) => l.level === 'warn')

@@ -480,6 +480,7 @@ export const pl: Strings = {
   vault_using_cached_blob: 'Używam zbuforowanych danych...',
   vault_no_cached_blob_push: 'Brak zbuforowanych danych - wykonuję pełne pakowanie...',
   vault_push_skipped_confirm: '%s plik(ów) nie można było odczytać:\n%s\nKontynuować bez nich?',
+  push_skipped_cache_write_failed: 'Danych kopii nie udało się zachować dla `bfs push --cache`: katalog cache kopii %s (%s) odmówił zapisu. %s plik(ów) nie można było odczytać:\n%s',
   vault_ask_encrypt_password: 'Podaj hasło szyfrowania:',
   vault_ask_confirm_password: 'Potwierdź hasło:',
   vault_encrypting: 'Szyfrowanie...',

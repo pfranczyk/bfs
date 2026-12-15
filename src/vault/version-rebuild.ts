@@ -107,7 +107,7 @@ export async function rebuildVersionManifest(version: number, entries: readonly 
   // password.
   const keyCache = new Map<string, Buffer>();
   let source: Nullable<MapSource> = null;
-  let failedProviderIds: string[] = [];
+  let failedParts: CollectedShard[] = [];
   let sawEncryptedCandidate = false;
 
   for (const c of collected) {
@@ -121,7 +121,7 @@ export async function rebuildVersionManifest(version: number, entries: readonly 
       }
       // Every pooled password failed here, the one that opens a later candidate
       // included - so this medium did fail to supply the map.
-      failedProviderIds.push(c.providerId);
+      failedParts.push(c);
     } else {
       source = { header: c.header, shardIndex: c.shardIndex, location_map: c.header.location_map };
       break;
@@ -135,7 +135,7 @@ export async function rebuildVersionManifest(version: number, entries: readonly 
     const prompted = await resolveMapByPrompt(version, collected, { vaultId, passwordPool, caller, io, keyCache });
     if (prompted) {
       source = prompted.source;
-      failedProviderIds = prompted.failedProviderIds;
+      failedParts = prompted.failedParts;
     }
   }
 
@@ -174,8 +174,15 @@ export async function rebuildVersionManifest(version: number, entries: readonly 
   // means a forged map redirecting a provider; encrypted maps are MAC-protected and
   // skipped in the comparison.
   let consensusOk = true;
-  if (failedProviderIds.length > 0) {
-    io.warn(fmt('recovery_map_from_sibling', String(version), failedProviderIds.join(', ')));
+  if (failedParts.length > 0) {
+    // Named as the configuration knows the storage - the map's provider_id for
+    // that index - not the id the part was read under: recovery reads the
+    // bootstrap medium under an id of its own, which no command accepts. Only a
+    // part filed under an index this map does not list (a leftover of another
+    // scheme) has no name there; it is still named, by the id it was read under,
+    // rather than leaving the withheld consensus unexplained.
+    const storages = failedParts.map((c) => src.location_map.find((loc) => loc.shard_index === c.shardIndex)?.provider_id ?? c.providerId);
+    io.warn(fmt('recovery_map_from_sibling', String(version), storages.join(', ')));
     consensusOk = false;
   } else {
     const other = collected.find((c) => c.shardIndex !== src.shardIndex);
@@ -247,7 +254,7 @@ async function resolveMapByPrompt(
   version: number,
   collected: readonly CollectedShard[],
   ctx: { vaultId: string; passwordPool: string[]; caller: VersionRebuildCaller; io: ProviderIO; keyCache: Map<string, Buffer> },
-): Promise<Nullable<{ source: MapSource; failedProviderIds: string[] }>> {
+): Promise<Nullable<{ source: MapSource; failedParts: CollectedShard[] }>> {
   const { passwordPool, io, keyCache } = ctx;
   // Only parts filed where they belong: one of another version or index under
   // this name would let an answer that opens it stand in for this version's
@@ -266,11 +273,11 @@ async function resolveMapByPrompt(
   if (!accepted) return null;
   // Keys are memoized per (password, salt), so walking the parts again with the
   // accepted password costs a derivation only for a salt not seen yet.
-  const failedProviderIds: string[] = [];
+  const failedParts: CollectedShard[] = [];
   for (const c of ours) {
     const opened = await tryPooledPasswords(c.header, c.headerBytes, [accepted.password], keyCache);
-    if (opened) return { source: { header: c.header, shardIndex: c.shardIndex, location_map: opened.location_map }, failedProviderIds };
-    failedProviderIds.push(c.providerId);
+    if (opened) return { source: { header: c.header, shardIndex: c.shardIndex, location_map: opened.location_map }, failedParts };
+    failedParts.push(c);
   }
   return null;
 }

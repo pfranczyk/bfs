@@ -225,6 +225,45 @@ export async function suiteM(): Promise<SuiteResult> {
         }),
       );
     }
+
+    // M12/M13 - the first push after a recovery, in a run nobody is watching.
+    // restoreDir still holds the configuration M7 rebuilt, with its locations not
+    // yet confirmed, so push refuses. Alongside the refusal it prints every
+    // location it could not confirm, so the log of an unattended run names them.
+    // The list goes to stdout and the refusal to stderr; with the two captured
+    // separately their relative order is not observable, so each is checked in
+    // its own stream.
+    for (const [id, lang, intro, refusal] of [
+      ['M12', 'en', 'This backup was rebuilt by recovery.', 'This run asks no questions'],
+      ['M13', 'pl', 'Ta kopia została odtworzona przez recovery.', 'Ten przebieg nie zadaje pytań'],
+    ] as const) {
+      tests.push(
+        await runTest(id, `i18n ${lang.toUpperCase()}: bfs push after recovery without a terminal -> recovered locations listed with the refusal`, async () => {
+          const langConfigDir = path.join(tmpBase, `lang-config-push-${lang}`);
+          await fs.mkdir(langConfigDir, { recursive: true });
+          const langEnv: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: langConfigDir };
+          const setLang = runBfs(['--lang', lang, 'status'], restoreDir, undefined, langEnv);
+          assert(setLang.status === 0, `--lang ${lang} setup failed: ${setLang.stderr}`);
+
+          const r = runBfs(['push'], restoreDir, undefined, langEnv);
+
+          assert(r.status !== 0, `expected non-zero exit, got ${r.status}\n${r.stdout}\n${r.stderr}`);
+          const listing = r.stdout;
+          const introAt = listing.indexOf(intro);
+          assert(introAt >= 0, `the recovered-locations intro must be printed on stdout, got:\n${listing}\n--- stderr:\n${r.stderr}`);
+          assert(r.stderr.includes(refusal), `the refusal must be printed on stderr, got:\n${r.stderr}`);
+          for (const [pid, dir] of [
+            ['p1', p1Dir],
+            ['p2', p2Dir],
+            ['p3', p3Dir],
+          ] as const) {
+            const entryAt = listing.indexOf(`* ${pid} -> `);
+            assert(entryAt > introAt, `${pid} must be listed after the intro, got:\n${listing}`);
+            assert(listing.indexOf(dir, entryAt) > entryAt, `the location of ${pid} must be printed, got:\n${listing}`);
+          }
+        }),
+      );
+    }
   } finally {
     await fs.rm(tmpBase, { recursive: true, force: true }).catch(() => {});
   }

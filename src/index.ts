@@ -211,6 +211,27 @@ async function main(): Promise<void> {
   }
 }
 
+/**
+ * A failed write to stdout or stderr must not end the command. Where the output
+ * goes is not the backup's business: a reader that exits early
+ * (`bfs push | head -n 1`, EPIPE) or a destination that refuses writes (a full
+ * disk, ENOSPC) loses the lines, but a push or pull cut short there would leave
+ * its lock and no complete version behind. Node raises a failed write as an
+ * 'error' event on the stream, and with no listener it ends the process.
+ * `console` shields only the first failure - a later line, written once the
+ * event loop has moved on, still ends the process - so the guard is a listener
+ * of our own that ignores every write failure, each later one included. The
+ * command then finishes its work and its exit code reports that work. stderr
+ * gets the same listener because the spinner and warnings write there, and
+ * `2>&1` sends them into the same pipe.
+ */
+function ignoreFailedWrites(stream: NodeJS.WriteStream): void {
+  stream.on('error', () => {});
+}
+
+ignoreFailedWrites(process.stdout);
+ignoreFailedWrites(process.stderr);
+
 main().catch((err) => {
   if (err instanceof CommandAbort) {
     process.exit(err.exitCode);

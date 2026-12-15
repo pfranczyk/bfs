@@ -138,6 +138,13 @@ scenario_run() {
   if printf '%s' "$BFS_OUT" | grep -qF "bfs repair --version"; then
     _fail "the salt line offered a repair command; it reports the state and the check only"
   fi
+  # The map came from a sibling past p0's part. p0 is also the bootstrap medium,
+  # which recovery reads under an id of its own; the line names the storage the
+  # way the configuration does, because that is the name every command accepts.
+  assert_out_contains "Version 1: location map recovered from a sibling - medium(s) ${PV_ID[0]} could not supply it"
+  if printf '%s' "$BFS_OUT" | grep -qF "bootstrap-local"; then
+    _fail "the sibling line named the bootstrap connection id instead of the storage name ${PV_ID[0]}"
+  fi
   # Control - the undamaged version names no salt mismatch.
   if printf '%s' "$BFS_OUT" | grep -qF "Version 2: the header on storage"; then
     _fail "recovery reported a key salt mismatch for v2, whose parts are all intact"

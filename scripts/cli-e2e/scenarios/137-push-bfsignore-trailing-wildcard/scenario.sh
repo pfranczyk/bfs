@@ -56,6 +56,13 @@ scenario_run() {
   run_bfs_pty "$vault" "$answers" --lang en
   assert_exit 0
   assert_out_contains "Add them to .bfsignore and retry?"
+  # The operator is told .bfsignore changed, on a line of its own. A spinner
+  # frame showing the same words is redrawn in place and never ends in a line
+  # break, so the line break is what proves the sentence stayed on the screen.
+  if ! printf '%s' "$BFS_OUT" | grep -qE $'Added 1 entr\\(y/ies\\) to \\.bfsignore; retrying\\.\\.\\.(\x1b\\[[0-9;]*m)*\r?$'; then
+    _fail "the confirmation that .bfsignore was changed did not stay on the screen. Output:
+$BFS_OUT"
+  fi
   assert_manifest_health "$vault" 1 healthy
   if ! grep -qxF '/data\*' "$vault/.bfsignore"; then
     _fail ".bfsignore does not hold the escaped pattern /data\\*"

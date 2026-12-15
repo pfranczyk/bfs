@@ -378,8 +378,10 @@ describe('provider remove --strategy rebuild after a recovery whose locations ar
   let io: ProviderIO;
 
   beforeEach(async () => {
-    // An operator at the terminal who confirms the recovered locations when asked.
-    io = createMockProviderIO({ [t('push_confirm_recovered_locations')]: 'true' }, '', true).io;
+    // An operator at the terminal who confirms the recovered locations when asked;
+    // the question carries the list of locations above it, so it is matched by its end.
+    const base = createMockProviderIO({}, '', true).io;
+    io = { ...base, confirm: async (message: string): Promise<boolean> => message.endsWith(t('push_confirm_recovered_locations')) };
     ({ root, pdirs, targetDir } = await setupVault({ data_shards: 2, parity_shards: 1 }, io, 1));
     await writeState(root, { ...(await readState(root)), locations_confirmed: false });
   });

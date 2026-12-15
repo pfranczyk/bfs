@@ -33,7 +33,7 @@ import type { PushLock, PushLockFailedReason } from './lockfile.js';
 import { acquireCachePushLock, acquirePushLock, pushLockPath, readLock, removeLock, writeLockAtomic } from './lockfile.js';
 import { writeManifest } from './manifest.js';
 import { confirmRecoveredLocations } from './recovered-locations.js';
-import { cacheWriteFailure, createScratchDir, prepareExplicitTempDir, removeScratchDir, scratchWriteFailure, validateConfigDir } from './scratch-dir.js';
+import { cacheWriteFailure, createScratchDir, prepareExplicitTempDir, removeScratchDir, resolveVaultDir, scratchWriteFailure, validateConfigDir } from './scratch-dir.js';
 import { readState, writeState } from './state.js';
 import { assertNoForeignVault } from './vault-collision.js';
 
@@ -709,12 +709,13 @@ interface ResolvedPushPaths {
  */
 async function _resolvePushPaths(options: PushPathsOptions): Promise<ResolvedPushPaths> {
   const { rootDir, config } = options;
-  const cacheDir = options.cacheDir ?? config.cache_dir ?? path.join(rootDir, '.bfs', 'cache');
+  const cacheDir = resolveVaultDir(rootDir, options.cacheDir ?? config.cache_dir ?? path.join(rootDir, '.bfs', 'cache'));
   await validateConfigDir(cacheDir, 'cache-dir');
   await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
   // Only an explicitly configured temp dir is validated - os.tmpdir() always
   // exists, and the hint attached to the error would point back at it anyway.
-  const explicitTempDir = options.tempDir ?? config.temp_dir ?? null;
+  const configuredTempDir = options.tempDir ?? config.temp_dir ?? null;
+  const explicitTempDir = configuredTempDir === null ? null : resolveVaultDir(rootDir, configuredTempDir);
   if (explicitTempDir !== null) await prepareExplicitTempDir(explicitTempDir);
   const tempDir = explicitTempDir ?? os.tmpdir();
   const cachePath = path.join(cacheDir, 'push.blob.pending');
@@ -998,6 +999,7 @@ async function _uploadAllShards(options: UploadAllShardsOptions): Promise<Upload
 }
 
 interface HandleSkippedFilesOptions {
+  rootDir: string;
   skipped: SkippedFile[];
   cachePath: string;
   cacheDir: string;
@@ -1006,30 +1008,63 @@ interface HandleSkippedFilesOptions {
   io: ProviderIO;
 }
 
+/** Skipped files shown in a list before collapsing the rest into a counter. */
+const SKIPPED_LIST_LIMIT = 10;
+
+/**
+ * Renders skipped files as an indented `path: reason` list, truncated to
+ * SKIPPED_LIST_LIMIT lines with a "... and N more" tail.
+ */
+function _formatSkippedList(skipped: readonly SkippedFile[]): string {
+  const shown = skipped.slice(0, SKIPPED_LIST_LIMIT);
+  const rest = skipped.length - shown.length;
+  return shown.map((s) => `  - ${s.path}: ${s.reason}`).join('\n') + (rest > 0 ? `\n  ... and ${rest} more` : '');
+}
+
+/**
+ * Writes the blob of a push that skipped files, packed in memory, to the cache
+ * so `bfs push --cache` can upload it later. A refusal ends the push with a
+ * message naming the skipped files, the cache directory and the operating
+ * system's reason - the errno alone says neither. Nothing reached a storage and
+ * the blob held in memory goes with this process, so the lock keeps no partial
+ * state and is removed: left behind, it would put `bfs clear` in front of any
+ * retry. The removal is best-effort; the refusal is the error worth reporting.
+ */
+async function _keepSkippedBlob(options: HandleSkippedFilesOptions, blob: Buffer): Promise<void> {
+  const { rootDir, skipped, cachePath, cacheDir } = options;
+  try {
+    await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    trackFile(cachePath);
+    await fs.writeFile(cachePath, blob, { mode: 0o600 });
+  } catch (e: unknown) {
+    untrackFile(cachePath);
+    await fs.unlink(cachePath).catch(() => {});
+    await removeLock(pushLockPath(rootDir)).catch(() => {});
+    const reason = e instanceof Error ? e.message : String(e);
+    // fmt fills placeholders in order, so the file list - names the operator
+    // chose, which may hold a `%s` of their own - goes last, where nothing is
+    // substituted after it.
+    throw new BfsError(fmt('push_skipped_cache_write_failed', cacheDir, reason, String(skipped.length), _formatSkippedList(skipped)), { cause: e });
+  }
+  await fs.chmod(cachePath, 0o600).catch(() => {});
+}
+
 /**
  * Handles the skipped-files situation after blob packing.
  * Ensures the blob is on disk (so the user can retry with --cache), then either
  * prompts interactively or throws PushSkippedError in non-interactive mode.
  * No-op when skipped is empty.
  *
- * @param options - skipped, cachePath, cacheDir, blobSource, interactive, io
- * @throws BfsError when the user cancels the interactive prompt
+ * @param options - rootDir, skipped, cachePath, cacheDir, blobSource, interactive, io
+ * @throws BfsError when the cache refuses the blob, or when the user cancels the interactive prompt
  * @throws PushSkippedError in non-interactive mode when files were skipped
  */
 async function _handleSkippedFiles(options: HandleSkippedFilesOptions): Promise<void> {
-  const { skipped, cachePath, cacheDir, blobSource, io } = options;
+  const { skipped, cachePath, blobSource, io } = options;
   if (skipped.length === 0) return;
-  if (Buffer.isBuffer(blobSource)) {
-    await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
-    trackFile(cachePath);
-    await fs.writeFile(cachePath, blobSource, { mode: 0o600 });
-    await fs.chmod(cachePath, 0o600).catch(() => {});
-  }
+  if (Buffer.isBuffer(blobSource)) await _keepSkippedBlob(options, blobSource);
   if (options.interactive) {
-    const shown = skipped.slice(0, 10);
-    const rest = skipped.length - shown.length;
-    const fileList = shown.map((s) => `  - ${s.path}: ${s.reason}`).join('\n') + (rest > 0 ? `\n  ... and ${rest} more` : '');
-    const cont = await io.confirm(fmt('vault_push_skipped_confirm', String(skipped.length), fileList));
+    const cont = await io.confirm(fmt('vault_push_skipped_confirm', String(skipped.length), _formatSkippedList(skipped)));
     if (!cont) {
       untrackFile(cachePath);
       await fs.unlink(cachePath).catch(() => {});
@@ -1281,7 +1316,7 @@ export async function push(rootDir: string, options: PushOptions): Promise<PushR
     skipped,
     blob_hash: verifiedBlobHash,
   } = await _loadOrPackBlob({ rootDir, cachePath, cacheDir, vaultIdBuf: uuidToBuffer(config.vault_id), fromCache: options.fromCache, shouldCompress, maxRamMb, N, K, io: options.io });
-  await _handleSkippedFiles({ skipped, cachePath, cacheDir, blobSource, interactive: options.interactive, io: options.io });
+  await _handleSkippedFiles({ rootDir, skipped, cachePath, cacheDir, blobSource, interactive: options.interactive, io: options.io });
   if (driftFilter && snapshotBefore) {
     const snapshotAfter = await snapshotCatalog(rootDir, driftFilter);
     const drift = diffCatalog(snapshotBefore, snapshotAfter, new Set(skipped.map((s) => s.path)));

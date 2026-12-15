@@ -480,6 +480,7 @@ export const en: Strings = {
   vault_using_cached_blob: 'Using cached backup data...',
   vault_no_cached_blob_push: 'No cached backup data found - running full pack...',
   vault_push_skipped_confirm: '%s file(s) could not be read:\n%s\nContinue without them?',
+  push_skipped_cache_write_failed: 'The backup data could not be kept for `bfs push --cache`: the backup cache directory %s (%s) refused it. %s file(s) could not be read:\n%s',
   vault_ask_encrypt_password: 'Enter encryption password:',
   vault_ask_confirm_password: 'Confirm password:',
   vault_encrypting: 'Encrypting...',

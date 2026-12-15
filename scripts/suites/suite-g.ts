@@ -230,5 +230,60 @@ export async function suiteG(ctx: SmokeContext): Promise<SuiteResult> {
     }),
   );
 
+  // -- G10: a push that skipped a file and cannot keep its blob (EN/PL) -------
+  // The in-memory pack writes the blob to the cache only when a file was
+  // skipped. With the blob path blocked by a directory, the refusal must name
+  // the unreadable file, the cache directory and the reason in either language,
+  // prescribe no setting, and leave no lock behind. Needs an unreadable file,
+  // which root cannot have.
+
+  if (cannotDenyRead) {
+    tests.push(skipTest('G10', 'bfs push - skipped file + cache that refuses the blob names both (EN/PL)', 'running as root - chmod cannot make a file unreadable'));
+  } else {
+    tests.push(
+      await runTest('G10', 'bfs push - skipped file + cache that refuses the blob names both (EN/PL)', async () => {
+        const dir = path.join(gTmpDir, 'skip-cache');
+        const vault = path.join(dir, 'vault');
+        const provDirs = [path.join(dir, 'p1'), path.join(dir, 'p2'), path.join(dir, 'p3')];
+        for (const d of [vault, ...provDirs]) await fs.mkdir(d, { recursive: true });
+        await fs.writeFile(path.join(vault, 'kept.txt'), 'kept');
+        const locked = path.join(vault, 'locked.bin');
+        await fs.writeFile(locked, 'unreadable');
+        await init(vault, {
+          vault_name: 'skip-cache',
+          scheme: { data_shards: 2, parity_shards: 1 },
+          encryption: { enabled: false, algorithm: 'aes-256-gcm', kdf: 'argon2id' },
+          compression: { enabled: false, algorithm: 'deflate' },
+          providers: provDirs.map((d, i) => ({ id: `sp${i + 1}`, type: 'local', adapterPackage: null, config: { path: d } }) as ProviderConfig),
+          push_mode: PushMode.NewVersion,
+          io: createMockProviderIO().io,
+        });
+        const cacheDir = path.join(vault, '.bfs', 'cache');
+        await fs.mkdir(path.join(cacheDir, 'push.blob.pending'), { recursive: true });
+        // Language is set per run, so its persisted setting goes to a directory
+        // of its own instead of the one the rest of the suite reads.
+        const langEnv: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'lang-config') };
+        const expected = { en: 'backup cache directory', pl: 'katalog cache kopii' } as const;
+
+        denyRead(locked);
+        try {
+          for (const lang of ['en', 'pl'] as const) {
+            // --max-ram clears the encoder's reservation at 2/1 (1280 MiB), so the
+            // pack stays in memory whatever the host's memory is.
+            const r = runBfs(['--lang', lang, 'push', '--max-ram', '2048'], vault, undefined, langEnv);
+            const out = `${r.stdout}${r.stderr}`;
+            assert(r.status === 1, `expected exit 1 (${lang}), got ${r.status ?? 'null'}\n${out.slice(0, 800)}`);
+            assert(out.includes(`${expected[lang]} ${cacheDir} (`), `expected the cache directory named in ${lang}: ${out.slice(0, 800)}`);
+            assert(out.includes('locked.bin'), `expected the unreadable file named (${lang}): ${out.slice(0, 800)}`);
+            assert(!out.includes('--cache-dir'), `the refusal must name the state, not prescribe a setting (${lang}): ${out.slice(0, 800)}`);
+            assert(!(await fileExists(path.join(vault, '.bfs', 'push.lock'))), `no lock may be left behind (${lang})`);
+          }
+        } finally {
+          restoreRead(locked);
+        }
+      }),
+    );
+  }
+
   return { name: 'Suite G - Cache & Clear', tests };
 }
